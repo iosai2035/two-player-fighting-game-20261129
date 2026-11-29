@@ -22,6 +22,26 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// ---- pre-flight validation (fix-builder addition): fail loudly before copying anything ----
+const gameIndexPath = join(here, 'game', 'index.html');
+if (!existsSync(gameIndexPath)) {
+  console.error('main.ts: game/index.html is missing — the game has no entry page, so nothing is handed in.');
+  process.exit(1);
+}
+const screenshotDir = join(here, 'screenshots');
+if (!existsSync(screenshotDir)) {
+  console.error('main.ts: screenshots/ is missing — the entry needs 1 to 4 screenshots, so nothing is handed in.');
+  process.exit(1);
+}
+const screenshotNames: string[] = readdirSync(screenshotDir, { withFileTypes: true })
+  .filter((e) => e.isFile() && !e.name.startsWith('.'))
+  .map((e) => e.name)
+  .sort();
+if (screenshotNames.length < 1 || screenshotNames.length > 4) {
+  console.error(`main.ts: screenshots/ holds ${screenshotNames.length} image(s) — it must hold 1 to 4, so nothing is handed in.`);
+  process.exit(1);
+}
+
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
@@ -38,17 +58,38 @@ const caps: DossierCaps = {
   game_max_bytes: 50331648,
   game_path_max_bytes: 1000,
 };
+let dossierWritten = false;
 try {
   writeFileSync(
     join(out, 'dossier.json'),
     buildDossier(out, caps),
   );
+  dossierWritten = true;
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The
   // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
+}
+
+// ---- build summary (fix-builder addition): what was handed in, counted from the disk ----
+if (dossierWritten) {
+  const gameTree = { files: 0, bytes: 0 };
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) {
+        gameTree.files += 1;
+        gameTree.bytes += lstatSync(p).size;
+      }
+    }
+  };
+  walk(join(here, 'game'));
+  console.log(
+    `Ember Clash — handed in: ${screenshotNames.length} screenshot(s) (cover: ${screenshotNames[0]}), game/ holds ${gameTree.files} file(s) (${gameTree.bytes.toLocaleString('en-US')} bytes), dossier written to ${join(out, 'dossier.json')}.`,
+  );
 }
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
